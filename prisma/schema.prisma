@@ -1,0 +1,281 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["driverAdapters"]
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// Note: SQLite does not have native ENUMs or arrays.
+// Enforce allowed values via TypeScript enums / Zod validation & store scopes as JSON string.
+
+model User {
+  id                String    @id @default(uuid())
+  email             String    @unique
+  passwordHash      String    @map("password_hash")
+  fullName          String    @map("full_name")
+  avatarUrl         String?   @map("avatar_url")
+  role              String    @default("USER")   // GUEST | USER | DEVELOPER | SUPER_ADMIN
+  status            String    @default("ACTIVE") // ACTIVE | SUSPENDED | BANNED
+  storageUsedBytes  BigInt    @default(0) @map("storage_used_bytes")
+  storageQuotaBytes BigInt    @default(16106127360) @map("storage_quota_bytes") // 15 GB
+  emailVerifiedAt   DateTime? @map("email_verified_at")
+  lastLoginAt       DateTime? @map("last_login_at")
+  bannedAt          DateTime? @map("banned_at")
+  banReason         String?   @map("ban_reason")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  refreshTokens       RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
+  folders             Folder[]
+  files               FileItem[]
+  uploadSessions      UploadSession[]
+  shareLinks          ShareLink[]
+  apiKeys             ApiKey[]
+  supportTickets      SupportTicket[]
+  moderationTargets   ModerationItem[] @relation("ModerationTargetUser")
+  moderationReports   ModerationItem[] @relation("ModerationReporter")
+  moderationReviews   ModerationItem[] @relation("ModerationReviewer")
+  auditLogs           AuditLog[]
+
+  @@index([role, status])
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  tokenHash String    @unique @map("token_hash")
+  userAgent String?   @map("user_agent")
+  ipAddress String?   @map("ip_address")
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+model StorageAccount {
+  id                    String    @id @default(uuid())
+  label                 String    @unique
+  provider              String    @default("GOOGLE_DRIVE")
+  accountEmail          String    @unique @map("account_email")
+  rootFolderId          String?   @map("root_folder_id")
+  encryptedRefreshToken String    @map("encrypted_refresh_token")
+  tokenExpiresAt        DateTime? @map("token_expires_at")
+  totalBytes            BigInt    @default(1099511627776) @map("total_bytes") // 1 TB
+  usedBytes             BigInt    @default(0) @map("used_bytes")
+  priority              Int       @default(100)
+  healthStatus          String    @default("HEALTHY") @map("health_status")
+  isActive              Boolean   @default(true) @map("is_active")
+  lastPurgedAt          DateTime? @map("last_purged_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  files          FileItem[]
+  uploadSessions UploadSession[]
+
+  @@index([isActive, healthStatus, usedBytes])
+  @@map("storage_accounts")
+}
+
+model Folder {
+  id        String    @id @default(uuid())
+  ownerId   String    @map("owner_id")
+  parentId  String?   @map("parent_id")
+  name      String
+  isStarred Boolean   @default(false) @map("is_starred")
+  isTrashed Boolean   @default(false) @map("is_trashed")
+  trashedAt DateTime? @map("trashed_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  owner          User            @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  parent         Folder?         @relation("FolderHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
+  children       Folder[]        @relation("FolderHierarchy")
+  files          FileItem[]
+  uploadSessions UploadSession[]
+  shareLinks     ShareLink[]
+
+  @@index([ownerId, parentId, isTrashed])
+  @@index([ownerId, isStarred, isTrashed])
+  @@map("folders")
+}
+
+model FileItem {
+  id               String    @id @default(uuid())
+  ownerId          String    @map("owner_id")
+  folderId         String?   @map("folder_id")
+  storageAccountId String?   @map("storage_account_id")
+  driveFileId      String?   @map("drive_file_id")
+  name             String
+  mimeType         String    @map("mime_type")
+  sizeBytes        BigInt    @map("size_bytes")
+  checksumSha256   String?   @map("checksum_sha256")
+  blurHash         String?   @map("blur_hash")
+  thumbnailUrl     String?   @map("thumbnail_url")
+  cacheVersion     Int       @default(1) @map("cache_version")
+  isMedia          Boolean   @default(false) @map("is_media")
+  isStarred        Boolean   @default(false) @map("is_starred")
+  isTrashed        Boolean   @default(false) @map("is_trashed")
+  trashedAt        DateTime? @map("trashed_at")
+  deletedAt        DateTime? @map("deleted_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  owner           User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  folder          Folder?          @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  storageAccount  StorageAccount?  @relation(fields: [storageAccountId], references: [id], onDelete: SetNull)
+  shareLinks      ShareLink[]
+  moderationItems ModerationItem[]
+
+  @@index([ownerId, folderId, isTrashed])
+  @@index([ownerId, createdAt, isTrashed, deletedAt])
+  @@index([ownerId, isMedia, createdAt, isTrashed, deletedAt])
+  @@index([ownerId, isStarred, isTrashed, deletedAt])
+  @@index([trashedAt, isTrashed, deletedAt])
+  @@index([storageAccountId, driveFileId])
+  @@map("files")
+}
+
+model UploadSession {
+  id               String    @id @default(uuid())
+  ownerId          String    @map("owner_id")
+  folderId         String?   @map("folder_id")
+  storageAccountId String?   @map("storage_account_id")
+  fileName         String    @map("file_name")
+  mimeType         String    @map("mime_type")
+  totalSizeBytes   BigInt    @map("total_size_bytes")
+  uploadedBytes    BigInt    @default(0) @map("uploaded_bytes")
+  resumableUri     String?   @map("resumable_uri")
+  driveFileId      String?   @map("drive_file_id")
+  status           String    @default("IN_PROGRESS")
+  expiresAt        DateTime  @map("expires_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  owner          User            @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  folder         Folder?         @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  storageAccount StorageAccount? @relation(fields: [storageAccountId], references: [id], onDelete: SetNull)
+
+  @@index([ownerId, status])
+  @@map("upload_sessions")
+}
+
+model ShareLink {
+  id           String    @id @default(uuid())
+  token        String    @unique
+  createdById  String    @map("created_by")
+  fileId       String?   @map("file_id")
+  folderId     String?   @map("folder_id")
+  permission   String    @default("VIEW")
+  passwordHash String?   @map("password_hash")
+  expiresAt    DateTime? @map("expires_at")
+  accessCount  BigInt    @default(0) @map("access_count")
+  isRevoked    Boolean   @default(false) @map("is_revoked")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  createdBy User      @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  file      FileItem? @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  folder    Folder?   @relation(fields: [folderId], references: [id], onDelete: Cascade)
+
+  @@index([fileId])
+  @@index([folderId])
+  @@map("share_links")
+}
+
+model ApiKey {
+  id         String    @id @default(uuid())
+  userId     String    @map("user_id")
+  name       String
+  keyPrefix  String    @map("key_prefix")
+  keyHash    String    @unique @map("key_hash")
+  scopesJson String    @default("[\"files:read\"]") @map("scopes_json")
+  lastUsedAt DateTime? @map("last_used_at")
+  expiresAt  DateTime? @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("api_keys")
+}
+
+model SupportTicket {
+  id         String    @id @default(uuid())
+  userId     String    @map("user_id")
+  subject    String
+  message    String
+  status     String    @default("OPEN")
+  priority   String    @default("MEDIUM")
+  adminReply String?   @map("admin_reply")
+  resolvedAt DateTime? @map("resolved_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@map("support_tickets")
+}
+
+model ModerationItem {
+  id           String   @id @default(uuid())
+  targetUserId String?  @map("target_user_id")
+  targetFileId String?  @map("target_file_id")
+  reportedById String?  @map("reported_by")
+  reviewedById String?  @map("reviewed_by")
+  reason       String
+  riskLevel    String   @default("MEDIUM")  @map("risk_level")
+  status       String   @default("PENDING")
+  actionTaken  String?  @map("action_taken")
+  notes        String?
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  targetUser User?     @relation("ModerationTargetUser", fields: [targetUserId], references: [id], onDelete: SetNull)
+  targetFile FileItem? @relation(fields: [targetFileId], references: [id], onDelete: SetNull)
+  reportedBy User?     @relation("ModerationReporter", fields: [reportedById], references: [id], onDelete: SetNull)
+  reviewedBy User?     @relation("ModerationReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status, riskLevel, createdAt])
+  @@map("moderation_items")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?  @map("actor_id")
+  actorRole  String?  @map("actor_role")
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String?  @map("entity_id")
+  metadata   String   @default("{}")
+  ipAddress  String?  @map("ip_address")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
