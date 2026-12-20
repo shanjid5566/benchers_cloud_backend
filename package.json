@@ -8,8 +8,10 @@
     "@prisma/adapter-libsql": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "bcryptjs": "^3.0.3",
+    "dotenv": "^8.2.0",
     "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.3",
+    "node-fetch": "^3.3.2",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "zod": "^4.6.7"
@@ -33,9 +35,9 @@
     "typescript": "^6.0.3"
   },
   "scripts": {
-    "build": "nest build",
-    "start": "node dist/main",
-    "start:dev": "nest start --watch",
+    "build": "node init && prisma generate && nest build",
+    "start": "node init && node dist/main",
+    "start:dev": "node init && nest start --watch",
     "typecheck": "tsc --noEmit",
     "test": "jest",
     "test:watch": "jest --watch"
