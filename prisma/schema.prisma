@@ -28,6 +28,7 @@ model User {
   updatedAt         DateTime  @updatedAt @map("updated_at")
 
   emailVerificationTokens EmailVerificationToken[]
+  mailOutbox            MailOutbox[]
   refreshTokens       RefreshToken[]
   passwordResetTokens PasswordResetToken[]
   folders             Folder[]
@@ -57,6 +58,28 @@ model EmailVerificationToken {
 
   @@index([userId])
   @@map("email_verification_tokens")
+}
+
+model MailOutbox {
+  id                         String    @id @default(uuid())
+  userId                     String    @map("user_id")
+  recipient                  String
+  verificationTokenEncrypted String?   @map("verification_token_encrypted")
+  tokenExpiresAt             DateTime  @map("token_expires_at")
+  status                     String    @default("PENDING")
+  attempts                   Int       @default(0)
+  availableAt                DateTime  @default(now()) @map("available_at")
+  lockedAt                   DateTime? @map("locked_at")
+  sentAt                     DateTime? @map("sent_at")
+  lastError                  String?   @map("last_error")
+  createdAt                  DateTime  @default(now()) @map("created_at")
+  updatedAt                  DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, availableAt])
+  @@index([userId])
+  @@map("mail_outbox")
 }
 
 model RefreshToken {

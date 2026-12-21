@@ -1,8 +1,6 @@
 import { jest } from '@jest/globals';
-import {
-  MailService,
-  VerificationEmailPayload,
-} from '../mail/mail.service';
+import { MailService } from '../mail/mail.service';
+import type { VerificationEmailPayload } from '../mail/mail.service';
 import { PrismaService } from '../../db/prisma.service';
 import { AuthService } from './auth.service';
 import { TokenService } from './token.service';
@@ -32,6 +30,9 @@ describe('AuthService', () => {
       update: jest.fn<() => Promise<unknown>>(),
       updateMany: jest.fn<() => Promise<unknown>>(),
     },
+    mailOutbox: {
+      updateMany: jest.fn<() => Promise<unknown>>(),
+    },
     refreshToken: {
       findUnique: jest.fn<() => Promise<unknown>>(),
       create: jest.fn<() => Promise<unknown>>(),
@@ -42,7 +43,7 @@ describe('AuthService', () => {
   });
 
   const createMailMock = () => ({
-    sendVerificationEmail: jest
+    enqueueVerificationEmail: jest
       .fn<(payload: VerificationEmailPayload) => Promise<void>>()
       .mockResolvedValue(),
   });
@@ -75,8 +76,9 @@ describe('AuthService', () => {
     expect(res.user.status).toBe('PENDING_VERIFICATION');
     expect(res.verificationRequired).toBe(true);
     expect(prisma.emailVerificationToken.create).toHaveBeenCalledTimes(1);
-    expect(mail.sendVerificationEmail).toHaveBeenCalledTimes(1);
-    const emailPayload = mail.sendVerificationEmail.mock.calls[0][0];
+    expect(mail.enqueueVerificationEmail).toHaveBeenCalledTimes(1);
+    expect(prisma.$transaction.mock.calls[0][0]).toHaveLength(3);
+    const emailPayload = mail.enqueueVerificationEmail.mock.calls[0][0];
     expect(emailPayload.to).toBe('dev@branchers.cloud');
     expect(emailPayload.token).toMatch(/^[a-f0-9]{64}$/);
     expect(emailPayload.expiresAt).toBeInstanceOf(Date);

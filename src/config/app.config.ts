@@ -89,5 +89,6 @@ export const mailConfig = registerAs('mail', () => {
       user: env.SMTP_USER,
       pass: env.SMTP_PASS,
     },
+    tokenEncryptionKey: env.TOKEN_ENCRYPTION_KEY,
   };
 });

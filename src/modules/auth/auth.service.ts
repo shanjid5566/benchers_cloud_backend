@@ -1,8 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import { createHash, randomBytes } from 'crypto';
+import { createHash, randomBytes, randomUUID } from 'crypto';
 import { PrismaService } from '../../db/prisma.service';
 import { AppError } from '../../common/errors/app.error';
 import { MailService } from '../mail/mail.service';
+import type { VerificationEmailPayload } from '../mail/mail.service';
 import {
   LoginInput,
   RefreshTokenInput,
@@ -60,24 +61,31 @@ export class AuthService {
 
     const passwordHash = this.tokenService.hashPassword(input.password);
 
-    const user = await this.prisma.user.create({
-      data: {
-        email,
-        passwordHash,
-        fullName: input.name?.trim() || '',
-        role: 'USER',
-        status: 'PENDING_VERIFICATION',
-      },
-      select: {
-        id: true,
-        email: true,
-        fullName: true,
-        role: true,
-        status: true,
-      },
-    });
-
-    await this.createVerificationToken(user.id, user.email);
+    const userId = randomUUID();
+    const verification = this.buildVerificationPayload(userId, email);
+    const [user] = await this.prisma.$transaction([
+      this.prisma.user.create({
+        data: {
+          id: userId,
+          email,
+          passwordHash,
+          fullName: input.name?.trim() || '',
+          role: 'USER',
+          status: 'PENDING_VERIFICATION',
+        },
+        select: {
+          id: true,
+          email: true,
+          fullName: true,
+          role: true,
+          status: true,
+        },
+      }),
+      this.prisma.emailVerificationToken.create({
+        data: verification.tokenRecord,
+      }),
+      this.mailService.enqueueVerificationEmail(verification.email),
+    ]);
 
     return {
       user: {
@@ -88,7 +96,7 @@ export class AuthService {
         status: user.status,
       },
       verificationRequired: true,
-      message: 'Verification instructions have been generated',
+      message: 'Verification email queued for delivery',
     };
   }
 
@@ -158,7 +166,7 @@ export class AuthService {
     if (!user || user.emailVerifiedAt || user.status === 'ACTIVE') {
       return {
         sent: true,
-        message: 'If the account is pending verification, an email was sent',
+        message: 'If the account is pending verification, an email was queued',
       };
     }
 
@@ -170,21 +178,39 @@ export class AuthService {
       );
     }
 
-    await this.prisma.emailVerificationToken.updateMany({
-      where: {
-        userId: user.id,
-        usedAt: null,
-      },
-      data: {
-        usedAt: new Date(),
-      },
-    });
-
-    await this.createVerificationToken(user.id, user.email);
+    const verification = this.buildVerificationPayload(user.id, user.email);
+    const now = new Date();
+    await this.prisma.$transaction([
+      this.prisma.emailVerificationToken.updateMany({
+        where: {
+          userId: user.id,
+          usedAt: null,
+        },
+        data: {
+          usedAt: now,
+        },
+      }),
+      this.prisma.mailOutbox.updateMany({
+        where: {
+          userId: user.id,
+          status: { in: ['PENDING', 'PROCESSING'] },
+        },
+        data: {
+          status: 'CANCELLED',
+          lockedAt: null,
+          verificationTokenEncrypted: null,
+          lastError: 'SUPERSEDED',
+        },
+      }),
+      this.prisma.emailVerificationToken.create({
+        data: verification.tokenRecord,
+      }),
+      this.mailService.enqueueVerificationEmail(verification.email),
+    ]);
 
     return {
       sent: true,
-      message: 'If the account is pending verification, an email was sent',
+      message: 'If the account is pending verification, an email was queued',
     };
   }
 
@@ -341,26 +367,34 @@ export class AuthService {
     }
   }
 
-  private async createVerificationToken(
+  private buildVerificationPayload(
     userId: string,
     email: string,
-  ): Promise<void> {
+  ): {
+    tokenRecord: {
+      userId: string;
+      tokenHash: string;
+      expiresAt: Date;
+    };
+    email: VerificationEmailPayload;
+  } {
     const rawToken = randomBytes(32).toString('hex');
     const tokenHash = this.tokenService.hashToken(rawToken);
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
-    await this.prisma.emailVerificationToken.create({
-      data: {
+    return {
+      tokenRecord: {
         userId,
         tokenHash,
         expiresAt,
       },
-    });
-    await this.mailService.sendVerificationEmail({
-      to: email,
-      token: rawToken,
-      expiresAt,
-    });
+      email: {
+        userId,
+        to: email,
+        token: rawToken,
+        expiresAt,
+      },
+    };
   }
 
   private async issueSessionTokens(
