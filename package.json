@@ -37,7 +37,7 @@
   "scripts": {
     "build": "node init && prisma generate && nest build",
     "start": "node init && node dist/main",
-    "start:dev": "node init && nest start --watch",
+    "start:dev": "node init && prisma generate && nest start --watch",
     "typecheck": "tsc --noEmit",
     "test": "jest",
     "test:watch": "jest --watch"
