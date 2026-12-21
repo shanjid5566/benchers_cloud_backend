@@ -46,6 +46,21 @@ const envSchema = z.object({
   DRIVE_FOLDER_STRATEGY: z
     .enum(['monthly', 'flat', 'per_user'])
     .default('monthly'),
+  MAIL_PROVIDER: z.enum(['log', 'smtp']).default('log'),
+  MAIL_FROM: z
+    .string()
+    .trim()
+    .min(1)
+    .default('Branchers Cloud <no-reply@branchers.cloud>'),
+  SMTP_HOST: z.string().trim().min(1).optional(),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+  SMTP_SECURE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  SMTP_USER: z.string().trim().min(1).optional(),
+  SMTP_PASS: z.string().min(1).optional(),
+  APP_WEB_URL: z.string().trim().url().default('http://localhost:3000'),
 });
 
 export type ValidatedEnv = z.infer<typeof envSchema> & {
@@ -65,6 +80,19 @@ export function validateEnv(
   }
 
   const data = parsed.data;
+
+  if (
+    data.MAIL_PROVIDER === 'smtp' &&
+    (!data.SMTP_HOST || !data.SMTP_USER || !data.SMTP_PASS)
+  ) {
+    throw new Error(
+      'SMTP_HOST, SMTP_USER, and SMTP_PASS are required when MAIL_PROVIDER is smtp',
+    );
+  }
+
+  if (data.NODE_ENV === 'production' && data.MAIL_PROVIDER !== 'smtp') {
+    throw new Error('MAIL_PROVIDER must be smtp in production');
+  }
 
   if (data.DATABASE_URL.startsWith('libsql://') && !data.DATABASE_AUTH_TOKEN) {
     throw new Error(

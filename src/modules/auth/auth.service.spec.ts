@@ -1,4 +1,8 @@
 import { jest } from '@jest/globals';
+import {
+  MailService,
+  VerificationEmailPayload,
+} from '../mail/mail.service';
 import { PrismaService } from '../../db/prisma.service';
 import { AuthService } from './auth.service';
 import { TokenService } from './token.service';
@@ -20,6 +24,13 @@ describe('AuthService', () => {
     user: {
       findUnique: jest.fn<() => Promise<unknown>>(),
       create: jest.fn<() => Promise<unknown>>(),
+      update: jest.fn<() => Promise<unknown>>(),
+    },
+    emailVerificationToken: {
+      findUnique: jest.fn<() => Promise<unknown>>(),
+      create: jest.fn<() => Promise<unknown>>(),
+      update: jest.fn<() => Promise<unknown>>(),
+      updateMany: jest.fn<() => Promise<unknown>>(),
     },
     refreshToken: {
       findUnique: jest.fn<() => Promise<unknown>>(),
@@ -30,19 +41,30 @@ describe('AuthService', () => {
     $transaction: jest.fn(async (ops: Promise<unknown>[]) => Promise.all(ops)),
   });
 
-  it('registers a new user and issues a session', async () => {
+  const createMailMock = () => ({
+    sendVerificationEmail: jest
+      .fn<(payload: VerificationEmailPayload) => Promise<void>>()
+      .mockResolvedValue(),
+  });
+
+  it('registers a pending user and creates a verification token without issuing session tokens', async () => {
     const prisma = createPrismaMock();
+    const mail = createMailMock();
     prisma.user.findUnique.mockResolvedValue(null);
     prisma.user.create.mockResolvedValue({
       id: 'u-1',
       email: 'dev@branchers.cloud',
       fullName: 'Dev',
       role: 'USER',
-      status: 'ACTIVE',
+      status: 'PENDING_VERIFICATION',
     });
-    prisma.refreshToken.create.mockResolvedValue({});
+    prisma.emailVerificationToken.create.mockResolvedValue({});
 
-    const service = new AuthService(prisma as unknown as PrismaService, tokenService);
+    const service = new AuthService(
+      prisma as unknown as PrismaService,
+      tokenService,
+      mail as unknown as MailService,
+    );
     const res = await service.register({
       email: 'DEV@BRANCHERS.CLOUD',
       password: 'Password123!',
@@ -50,14 +72,76 @@ describe('AuthService', () => {
     });
 
     expect(res.user.email).toBe('dev@branchers.cloud');
-    expect(res.tokens.accessToken).toBeTruthy();
-    expect(res.tokens.refreshToken).toBeTruthy();
-    expect(prisma.refreshToken.create).toHaveBeenCalledTimes(1);
+    expect(res.user.status).toBe('PENDING_VERIFICATION');
+    expect(res.verificationRequired).toBe(true);
+    expect(prisma.emailVerificationToken.create).toHaveBeenCalledTimes(1);
+    expect(mail.sendVerificationEmail).toHaveBeenCalledTimes(1);
+    const emailPayload = mail.sendVerificationEmail.mock.calls[0][0];
+    expect(emailPayload.to).toBe('dev@branchers.cloud');
+    expect(emailPayload.token).toMatch(/^[a-f0-9]{64}$/);
+    expect(emailPayload.expiresAt).toBeInstanceOf(Date);
+    expect(prisma.refreshToken.create).not.toHaveBeenCalled();
+  });
+
+  it('blocks login for unverified accounts', async () => {
+    const prisma = createPrismaMock();
+    const mail = createMailMock();
+    const service = new AuthService(
+      prisma as unknown as PrismaService,
+      tokenService,
+      mail as unknown as MailService,
+    );
+    const passwordHash = tokenService.hashPassword('Password123!');
+
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'u-1',
+      email: 'dev@branchers.cloud',
+      fullName: 'Dev',
+      role: 'USER',
+      status: 'PENDING_VERIFICATION',
+      passwordHash,
+    });
+
+    await expect(
+      service.login({
+        email: 'dev@branchers.cloud',
+        password: 'Password123!',
+      }),
+    ).rejects.toThrow('Account is not active');
+  });
+
+  it('verifies email with a valid unused token and marks user ACTIVE', async () => {
+    const prisma = createPrismaMock();
+    const mail = createMailMock();
+    const service = new AuthService(
+      prisma as unknown as PrismaService,
+      tokenService,
+      mail as unknown as MailService,
+    );
+
+    prisma.emailVerificationToken.findUnique.mockResolvedValue({
+      id: 'vt-1',
+      userId: 'u-1',
+      expiresAt: new Date(Date.now() + 60_000),
+      usedAt: null,
+    });
+    prisma.emailVerificationToken.update.mockResolvedValue({});
+    prisma.user.update.mockResolvedValue({});
+
+    const res = await service.verifyEmail({ token: 'raw-verification-token' });
+
+    expect(res).toEqual({ verified: true });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
   });
 
   it('revokes token family when a revoked refresh token is reused', async () => {
     const prisma = createPrismaMock();
-    const service = new AuthService(prisma as unknown as PrismaService, tokenService);
+    const mail = createMailMock();
+    const service = new AuthService(
+      prisma as unknown as PrismaService,
+      tokenService,
+      mail as unknown as MailService,
+    );
     const issued = tokenService.signRefreshToken('u-1');
 
     prisma.refreshToken.findUnique.mockResolvedValue({
@@ -70,7 +154,7 @@ describe('AuthService', () => {
       user: {
         id: 'u-1',
         email: 'dev@branchers.cloud',
-        fullName: 'Dev',
+        fullName: null,
         role: 'USER',
         status: 'ACTIVE',
       },

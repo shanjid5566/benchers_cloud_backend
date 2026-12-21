@@ -40,4 +40,13 @@ describe('validateEnv', () => {
       }),
     ).toThrow(/TOKEN_ENCRYPTION_KEY/);
   });
+
+  it('requires SMTP credentials when SMTP mail delivery is selected', () => {
+    expect(() =>
+      validateEnv({
+        ...baseEnv,
+        MAIL_PROVIDER: 'smtp',
+      }),
+    ).toThrow(/SMTP_HOST, SMTP_USER, and SMTP_PASS/);
+  });
 });

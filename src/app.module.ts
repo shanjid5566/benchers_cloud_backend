@@ -6,11 +6,13 @@ import {
   cacheConfig,
   databaseConfig,
   googleDriveConfig,
+  mailConfig,
 } from './config/app.config';
 import { validateEnv } from './config/env.validation';
 import { PrismaModule } from './db/prisma.module';
 import { CacheModule } from './cache/cache.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { MailModule } from './modules/mail/mail.module';
 
 // Minimal health controller so we can verify server boot before AuthModule.
 @Controller('health')
@@ -36,10 +38,12 @@ class HealthController {
         cacheConfig,
         authConfig,
         googleDriveConfig,
+        mailConfig,
       ],
     }),
     PrismaModule,
     CacheModule,
+    MailModule,
     AuthModule,
   ],
   controllers: [HealthController],

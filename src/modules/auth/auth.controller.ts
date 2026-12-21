@@ -8,18 +8,20 @@ import {
   loginSchema,
   refreshTokenSchema,
   registerSchema,
+  resendVerificationSchema,
+  verifyEmailSchema,
 } from './dto/auth.schemas';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { AccessTokenPayload } from './token.service';
 
-// Exposes authentication endpoints with Zod payload validation and OpenAPI docs.
+// Exposes authentication and email verification endpoints with Zod validation.
 @ApiTags('Auth')
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Post('register')
-  @ApiOperation({ summary: 'Register a new user account' })
+  @ApiOperation({ summary: 'Register a new user and send verification token' })
   @ApiBody({
     schema: {
       type: 'object',
@@ -34,6 +36,38 @@ export class AuthController {
   async register(@Body() body: unknown) {
     const input = this.parseBody(registerSchema, body);
     return this.authService.register(input);
+  }
+
+  @Post('verify-email')
+  @ApiOperation({ summary: 'Verify user email with a one-time token' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['token'],
+      properties: {
+        token: { type: 'string', example: '<verification-token>' },
+      },
+    },
+  })
+  async verifyEmail(@Body() body: unknown) {
+    const input = this.parseBody(verifyEmailSchema, body);
+    return this.authService.verifyEmail(input);
+  }
+
+  @Post('resend-verification')
+  @ApiOperation({ summary: 'Resend email verification token' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['email'],
+      properties: {
+        email: { type: 'string', example: 'user@example.com' },
+      },
+    },
+  })
+  async resendVerification(@Body() body: unknown) {
+    const input = this.parseBody(resendVerificationSchema, body);
+    return this.authService.resendVerification(input);
   }
 
   @Post('login')

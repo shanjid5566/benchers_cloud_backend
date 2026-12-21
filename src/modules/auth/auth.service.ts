@@ -1,11 +1,14 @@
 import { Injectable } from '@nestjs/common';
-import { createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { PrismaService } from '../../db/prisma.service';
 import { AppError } from '../../common/errors/app.error';
+import { MailService } from '../mail/mail.service';
 import {
   LoginInput,
   RefreshTokenInput,
   RegisterInput,
+  ResendVerificationInput,
+  VerifyEmailInput,
 } from './dto/auth.schemas';
 import { TokenService, UserRole } from './token.service';
 
@@ -28,15 +31,22 @@ export interface AuthSessionResponse {
   tokens: AuthTokens;
 }
 
-// Handles registration, credential login, refresh token rotation, and session revocation.
+export interface RegisterResponse {
+  user: AuthUserSummary;
+  verificationRequired: true;
+  message: string;
+}
+
+// Handles registration, email verification, credential login, refresh rotation, and revocation.
 @Injectable()
 export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly tokenService: TokenService,
+    private readonly mailService: MailService,
   ) {}
 
-  async register(input: RegisterInput): Promise<AuthSessionResponse> {
+  async register(input: RegisterInput): Promise<RegisterResponse> {
     const email = input.email.trim().toLowerCase();
 
     const existing = await this.prisma.user.findUnique({
@@ -56,7 +66,7 @@ export class AuthService {
         passwordHash,
         fullName: input.name?.trim() || '',
         role: 'USER',
-        status: 'ACTIVE',
+        status: 'PENDING_VERIFICATION',
       },
       select: {
         id: true,
@@ -67,7 +77,7 @@ export class AuthService {
       },
     });
 
-    const tokens = await this.issueSessionTokens(user.id, user.role as UserRole);
+    await this.createVerificationToken(user.id, user.email);
 
     return {
       user: {
@@ -77,7 +87,104 @@ export class AuthService {
         role: user.role as UserRole,
         status: user.status,
       },
-      tokens,
+      verificationRequired: true,
+      message: 'Verification instructions have been generated',
+    };
+  }
+
+  async verifyEmail(input: VerifyEmailInput): Promise<{ verified: boolean }> {
+    const tokenHash = this.tokenService.hashToken(input.token.trim());
+
+    const record = await this.prisma.emailVerificationToken.findUnique({
+      where: { tokenHash },
+      select: {
+        id: true,
+        userId: true,
+        expiresAt: true,
+        usedAt: true,
+      },
+    });
+
+    if (!record || record.usedAt) {
+      throw new AppError(
+        'Invalid or already used verification token',
+        400,
+        'BAD_REQUEST',
+      );
+    }
+
+    if (record.expiresAt.getTime() <= Date.now()) {
+      throw new AppError(
+        'Verification token has expired',
+        400,
+        'BAD_REQUEST',
+      );
+    }
+
+    const now = new Date();
+
+    await this.prisma.$transaction([
+      this.prisma.emailVerificationToken.update({
+        where: { id: record.id },
+        data: { usedAt: now },
+      }),
+      this.prisma.user.update({
+        where: { id: record.userId },
+        data: {
+          status: 'ACTIVE',
+          emailVerifiedAt: now,
+        },
+      }),
+    ]);
+
+    return { verified: true };
+  }
+
+  async resendVerification(
+    input: ResendVerificationInput,
+  ): Promise<{ sent: boolean; message: string }> {
+    const email = input.email.trim().toLowerCase();
+
+    const user = await this.prisma.user.findUnique({
+      where: { email },
+      select: {
+        id: true,
+        email: true,
+        status: true,
+        emailVerifiedAt: true,
+      },
+    });
+
+    if (!user || user.emailVerifiedAt || user.status === 'ACTIVE') {
+      return {
+        sent: true,
+        message: 'If the account is pending verification, an email was sent',
+      };
+    }
+
+    if (user.status !== 'PENDING_VERIFICATION') {
+      throw new AppError(
+        `Account cannot be verified (status: ${user.status})`,
+        403,
+        'FORBIDDEN',
+      );
+    }
+
+    await this.prisma.emailVerificationToken.updateMany({
+      where: {
+        userId: user.id,
+        usedAt: null,
+      },
+      data: {
+        usedAt: new Date(),
+      },
+    });
+
+    await this.createVerificationToken(user.id, user.email);
+
+    return {
+      sent: true,
+      message: 'If the account is pending verification, an email was sent',
     };
   }
 
@@ -147,7 +254,6 @@ export class AuthService {
       throw new AppError('Invalid refresh token', 401, 'UNAUTHORIZED');
     }
 
-    // Reuse of a revoked or already-rotated token triggers family revocation.
     if (stored.revokedAt) {
       await this.revokeTokenFamily(stored.userId, stored.familyId);
       throw new AppError(
@@ -233,6 +339,28 @@ export class AuthService {
         'FORBIDDEN',
       );
     }
+  }
+
+  private async createVerificationToken(
+    userId: string,
+    email: string,
+  ): Promise<void> {
+    const rawToken = randomBytes(32).toString('hex');
+    const tokenHash = this.tokenService.hashToken(rawToken);
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+    await this.prisma.emailVerificationToken.create({
+      data: {
+        userId,
+        tokenHash,
+        expiresAt,
+      },
+    });
+    await this.mailService.sendVerificationEmail({
+      to: email,
+      token: rawToken,
+      expiresAt,
+    });
   }
 
   private async issueSessionTokens(

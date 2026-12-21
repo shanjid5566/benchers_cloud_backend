@@ -74,3 +74,20 @@ export const googleDriveConfig = registerAs('googleDrive', () => {
     scopes: env.GOOGLE_OAUTH_SCOPES,
   };
 });
+
+export const mailConfig = registerAs('mail', () => {
+  const env = getValidatedEnv();
+
+  return {
+    provider: env.MAIL_PROVIDER,
+    from: env.MAIL_FROM,
+    appWebUrl: env.APP_WEB_URL,
+    smtp: {
+      host: env.SMTP_HOST,
+      port: env.SMTP_PORT,
+      secure: env.SMTP_SECURE,
+      user: env.SMTP_USER,
+      pass: env.SMTP_PASS,
+    },
+  };
+});
