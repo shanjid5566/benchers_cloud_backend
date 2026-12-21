@@ -10,7 +10,7 @@ import {
 import { validateEnv } from './config/env.validation';
 import { PrismaModule } from './db/prisma.module';
 import { CacheModule } from './cache/cache.module';
-import { AuthModule } from './modules/auth.module';
+import { AuthModule } from './modules/auth/auth.module';
 
 // Minimal health controller so we can verify server boot before AuthModule.
 @Controller('health')

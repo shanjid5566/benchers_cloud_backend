@@ -25,11 +25,11 @@ export class RolesGuard implements CanActivate {
     const user = request.user;
 
     if (!user) {
-      throw new AppError('UNAUTHORIZED', 401, 'Authentication required');
+      throw new AppError('Authentication required', 401, 'UNAUTHORIZED');
     }
 
     if (!requiredRoles.includes(user.role)) {
-      throw new AppError('FORBIDDEN', 403, 'Insufficient permissions');
+      throw new AppError('Insufficient permissions', 403, 'FORBIDDEN');
     }
 
     return true;

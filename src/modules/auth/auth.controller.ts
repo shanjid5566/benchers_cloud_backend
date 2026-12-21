@@ -1,16 +1,16 @@
 import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
-import { AppError } from '../common/errors/app.error';
+import { AppError } from '../../common/errors/app.error';
 import { AuthService } from './auth.service';
-import { CurrentUser } from './auth/decorators/current-user.decorator';
+import { CurrentUser } from './decorators/current-user.decorator';
 import {
   loginSchema,
   refreshTokenSchema,
   registerSchema,
-} from './auth/dto/auth.schemas';
-import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
-import { AccessTokenPayload } from './auth/token.service';
+} from './dto/auth.schemas';
+import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { AccessTokenPayload } from './token.service';
 
 // Exposes authentication endpoints with Zod payload validation and OpenAPI docs.
 @ApiTags('Auth')
@@ -99,7 +99,7 @@ export class AuthController {
       const message = result.error.issues
         .map((issue) => `${issue.path.join('.') || 'body'}: ${issue.message}`)
         .join('; ');
-      throw new AppError('VALIDATION_ERROR', 400, message);
+      throw new AppError(message, 400, 'VALIDATION_ERROR');
     }
     return result.data;
   }

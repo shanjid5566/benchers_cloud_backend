@@ -40,7 +40,7 @@
     "start": "node init && node dist/main",
     "start:dev": "node init && prisma generate && nest start --watch",
     "typecheck": "tsc --noEmit",
-    "test": "jest",
-    "test:watch": "jest --watch"
+    "test": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js",
+    "test:watch": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --watch"
   }
 }

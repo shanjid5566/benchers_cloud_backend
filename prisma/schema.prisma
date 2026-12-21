@@ -27,6 +27,7 @@ model User {
   createdAt         DateTime  @default(now()) @map("created_at")
   updatedAt         DateTime  @updatedAt @map("updated_at")
 
+  emailVerificationTokens EmailVerificationToken[]
   refreshTokens       RefreshToken[]
   passwordResetTokens PasswordResetToken[]
   folders             Folder[]
@@ -42,6 +43,20 @@ model User {
 
   @@index([role, status])
   @@map("users")
+}
+
+model EmailVerificationToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("email_verification_tokens")
 }
 
 model RefreshToken {

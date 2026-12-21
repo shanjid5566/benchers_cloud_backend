@@ -129,8 +129,8 @@ export class TokenService {
     return payload;
   }
 
-private unauthorized(message: string): AppError {
-    return new AppError('UNAUTHORIZED', 401, message);
+ private unauthorized(message: string): AppError {
+   return new AppError(message, 401, 'UNAUTHORIZED');
   }
 
   private signJwt<T extends object>(

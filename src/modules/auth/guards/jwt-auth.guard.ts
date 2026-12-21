@@ -18,15 +18,15 @@ export class JwtAuthGuard implements CanActivate {
 
     if (!headerValue || !headerValue.startsWith('Bearer ')) {
       throw new AppError(
-        'UNAUTHORIZED',
-        401,
         'Missing or malformed Authorization header',
+        401,
+        'UNAUTHORIZED',
       );
     }
 
     const token = headerValue.slice('Bearer '.length).trim();
     if (!token) {
-      throw new AppError('UNAUTHORIZED', 401, 'Bearer token is empty');
+      throw new AppError('Bearer token is empty', 401, 'UNAUTHORIZED');
     }
 
     request.user = this.tokenService.verifyAccessToken(token);

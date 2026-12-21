@@ -1,13 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { createHash } from 'crypto';
-import { PrismaService } from '../db/prisma.service';
-import { AppError } from '../common/errors/app.error';
+import { PrismaService } from '../../db/prisma.service';
+import { AppError } from '../../common/errors/app.error';
 import {
   LoginInput,
   RefreshTokenInput,
   RegisterInput,
-} from './auth/dto/auth.schemas';
-import { TokenService, UserRole } from './auth/token.service';
+} from './dto/auth.schemas';
+import { TokenService, UserRole } from './token.service';
 
 export interface AuthTokens {
   accessToken: string;
@@ -45,7 +45,7 @@ export class AuthService {
     });
 
     if (existing) {
-      throw new AppError('CONFLICT', 409, 'Email is already registered');
+      throw new AppError('Email is already registered', 409, 'CONFLICT');
     }
 
     const passwordHash = this.tokenService.hashPassword(input.password);
@@ -97,7 +97,7 @@ export class AuthService {
     });
 
     if (!user || !user.passwordHash) {
-      throw new AppError('UNAUTHORIZED', 401, 'Invalid email or password');
+      throw new AppError('Invalid email or password', 401, 'UNAUTHORIZED');
     }
 
     const isValid = this.tokenService.verifyPassword(
@@ -105,7 +105,7 @@ export class AuthService {
       user.passwordHash,
     );
     if (!isValid) {
-      throw new AppError('UNAUTHORIZED', 401, 'Invalid email or password');
+      throw new AppError('Invalid email or password', 401, 'UNAUTHORIZED');
     }
 
     this.assertActiveUser(user.status);
@@ -144,16 +144,16 @@ export class AuthService {
     });
 
     if (!stored || stored.userId !== payload.sub) {
-      throw new AppError('UNAUTHORIZED', 401, 'Invalid refresh token');
+      throw new AppError('Invalid refresh token', 401, 'UNAUTHORIZED');
     }
 
     // Reuse of a revoked or already-rotated token triggers family revocation.
     if (stored.revokedAt) {
       await this.revokeTokenFamily(stored.userId, stored.familyId);
       throw new AppError(
-        'UNAUTHORIZED',
-        401,
         'Refresh token reuse detected; session revoked',
+        401,
+        'UNAUTHORIZED',
       );
     }
 
@@ -162,7 +162,7 @@ export class AuthService {
         where: { id: stored.id },
         data: { revokedAt: new Date() },
       });
-      throw new AppError('UNAUTHORIZED', 401, 'Refresh token has expired');
+      throw new AppError('Refresh token has expired', 401, 'UNAUTHORIZED');
     }
 
     this.assertActiveUser(stored.user.status);
@@ -228,9 +228,9 @@ export class AuthService {
   private assertActiveUser(status: string): void {
     if (status !== 'ACTIVE') {
       throw new AppError(
-        'FORBIDDEN',
-        403,
         `Account is not active (status: ${status})`,
+        403,
+        'FORBIDDEN',
       );
     }
   }
