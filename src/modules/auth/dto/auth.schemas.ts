@@ -28,19 +28,16 @@ export const refreshTokenSchema = z.object({
 
 // Validation schema for email verification requests.
 export const verifyEmailSchema = z.object({
-  token: z.string().trim().min(1).optional(),
-  email: z.string().trim().email("Valid email is required").toLowerCase().optional(),
-  otp: z.string().trim().regex(/^\d{6}$/, "OTP must be 6 digits").optional(),
-}).refine(
-  ({ token, email, otp }) =>
-    (Boolean(token) && !email && !otp) ||
-    (!token && Boolean(email) && Boolean(otp)),
-  { message: "Provide either a verification token or both email and OTP" },
-);
+  token: z.string().trim().min(1, "Verification token is required"),
+});
 
 // Validation schema for resending a verification email.
 export const resendVerificationSchema = z.object({
   email: z.string().trim().email("Valid email is required").toLowerCase(),
+});
+// Validation schema for Google Identity Services id_token login/register.
+export const googleAuthSchema = z.object({
+  idToken: z.string().trim().min(1, 'Google idToken is required'),
 });
 
 export type VerifyEmailInput = z.infer<typeof verifyEmailSchema>;
@@ -49,3 +46,4 @@ export type ResendVerificationInput = z.infer<typeof resendVerificationSchema>;
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type RefreshTokenInput = z.infer<typeof refreshTokenSchema>;
+export type GoogleAuthInput = z.infer<typeof googleAuthSchema>;

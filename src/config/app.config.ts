@@ -61,6 +61,14 @@ export const authConfig = registerAs('auth', () => {
     issuer: env.JWT_ISSUER,
     audience: env.JWT_AUDIENCE,
     tokenEncryptionKey: env.TOKEN_ENCRYPTION_KEY,
+    googleClientIds: (
+    process.env.GOOGLE_ALLOWED_CLIENT_IDS ||
+    process.env.GOOGLE_CLIENT_ID ||
+    ''
+  )
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean),
   };
 });
 

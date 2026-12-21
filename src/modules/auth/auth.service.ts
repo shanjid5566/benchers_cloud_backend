@@ -1,10 +1,13 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
+import { ConfigType } from '@nestjs/config';
 import { createHash, randomBytes, randomInt, randomUUID } from 'crypto';
+import { OAuth2Client } from 'google-auth-library';
 import { PrismaService } from '../../db/prisma.service';
 import { AppError } from '../../common/errors/app.error';
-import { MailService } from '../mail/mail.service';
-import type { VerificationEmailPayload } from '../mail/mail.service';
+import { authConfig } from '../../config/app.config';
+import { MailService, VerificationEmailPayload } from '../mail/mail.service';
 import {
+  GoogleAuthInput,
   LoginInput,
   RefreshTokenInput,
   RegisterInput,
@@ -12,16 +15,6 @@ import {
   VerifyEmailInput,
 } from './dto/auth.schemas';
 import { TokenService, UserRole } from './token.service';
-
-const MAX_VERIFICATION_OTP_ATTEMPTS = 5;
-
-interface VerificationRecord {
-  id: string;
-  userId: string;
-  expiresAt: Date;
-  usedAt: Date | null;
-  failedAttempts: number;
-}
 
 export interface AuthTokens {
   accessToken: string;
@@ -48,13 +41,17 @@ export interface RegisterResponse {
   message: string;
 }
 
-// Handles registration, email verification, credential login, refresh rotation, and revocation.
+// Handles registration, email verification, Google OAuth, login, refresh rotation, and revocation.
 @Injectable()
 export class AuthService {
+  private readonly googleClient = new OAuth2Client();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly tokenService: TokenService,
     private readonly mailService: MailService,
+    @Inject(authConfig.KEY)
+    private readonly auth: ConfigType<typeof authConfig>,
   ) {}
 
   async register(input: RegisterInput): Promise<RegisterResponse> {
@@ -106,97 +103,36 @@ export class AuthService {
         status: user.status,
       },
       verificationRequired: true,
-      message: 'Verification email queued for delivery',
+      message: 'Verification email sent',
     };
   }
 
   async verifyEmail(input: VerifyEmailInput): Promise<{ verified: boolean }> {
-    const now = new Date();
-    let record: VerificationRecord | null;
-    let isOtpVerification = false;
+    const tokenHash = this.tokenService.hashToken(input.token.trim());
 
-    if (input.token) {
-      const tokenHash = this.tokenService.hashToken(input.token.trim());
-      record = await this.prisma.emailVerificationToken.findUnique({
-        where: { tokenHash },
-        select: {
-          id: true,
-          userId: true,
-          expiresAt: true,
-          usedAt: true,
-          failedAttempts: true,
-        },
-      });
-    } else if (input.email && input.otp) {
-      isOtpVerification = true;
-      const email = input.email.trim().toLowerCase();
-      const otpHash = this.tokenService.hashVerificationOtp(email, input.otp);
-      record = await this.prisma.emailVerificationToken.findUnique({
-        where: { otpHash },
-        select: {
-          id: true,
-          userId: true,
-          expiresAt: true,
-          usedAt: true,
-          failedAttempts: true,
-        },
-      });
-
-      if (!record) {
-        const activeRecord = await this.prisma.emailVerificationToken.findFirst({
-          where: {
-            user: { email },
-            usedAt: null,
-            expiresAt: { gt: now },
-          },
-          orderBy: { createdAt: 'desc' },
-          select: { id: true, failedAttempts: true },
-        });
-
-        if (
-          activeRecord &&
-          activeRecord.failedAttempts < MAX_VERIFICATION_OTP_ATTEMPTS
-        ) {
-          await this.prisma.emailVerificationToken.updateMany({
-            where: {
-              id: activeRecord.id,
-              usedAt: null,
-              failedAttempts: { lt: MAX_VERIFICATION_OTP_ATTEMPTS },
-            },
-            data: { failedAttempts: { increment: 1 } },
-          });
-        }
-      }
-    } else {
-      throw new AppError('Invalid verification request', 400, 'BAD_REQUEST');
-    }
+    const record = await this.prisma.emailVerificationToken.findUnique({
+      where: { tokenHash },
+      select: {
+        id: true,
+        userId: true,
+        expiresAt: true,
+        usedAt: true,
+      },
+    });
 
     if (!record || record.usedAt) {
       throw new AppError(
-        'Invalid or already used verification code',
+        'Invalid or already used verification token',
         400,
         'BAD_REQUEST',
       );
     }
 
     if (record.expiresAt.getTime() <= Date.now()) {
-      throw new AppError(
-        'Verification token has expired',
-        400,
-        'BAD_REQUEST',
-      );
+      throw new AppError('Verification token has expired', 400, 'BAD_REQUEST');
     }
 
-    if (
-      isOtpVerification &&
-      record.failedAttempts >= MAX_VERIFICATION_OTP_ATTEMPTS
-    ) {
-      throw new AppError(
-        'Too many incorrect OTP attempts; request a new verification email',
-        400,
-        'BAD_REQUEST',
-      );
-    }
+    const now = new Date();
 
     await this.prisma.$transaction([
       this.prisma.emailVerificationToken.update({
@@ -233,7 +169,7 @@ export class AuthService {
     if (!user || user.emailVerifiedAt || user.status === 'ACTIVE') {
       return {
         sent: true,
-        message: 'If the account is pending verification, an email was queued',
+        message: 'If the account is pending verification, an email was sent',
       };
     }
 
@@ -245,29 +181,21 @@ export class AuthService {
       );
     }
 
+    await this.prisma.emailVerificationToken.updateMany({
+      where: {
+        userId: user.id,
+        usedAt: null,
+      },
+      data: {
+        usedAt: new Date(),
+      },
+    });
+
     const verification = this.buildVerificationPayload(user.id, user.email);
-    const now = new Date();
     await this.prisma.$transaction([
       this.prisma.emailVerificationToken.updateMany({
-        where: {
-          userId: user.id,
-          usedAt: null,
-        },
-        data: {
-          usedAt: now,
-        },
-      }),
-      this.prisma.mailOutbox.updateMany({
-        where: {
-          userId: user.id,
-          status: { in: ['PENDING', 'PROCESSING'] },
-        },
-        data: {
-          status: 'CANCELLED',
-          lockedAt: null,
-          verificationTokenEncrypted: null,
-          lastError: 'SUPERSEDED',
-        },
+        where: { userId: user.id, usedAt: null },
+        data: { usedAt: new Date() },
       }),
       this.prisma.emailVerificationToken.create({
         data: verification.tokenRecord,
@@ -277,7 +205,135 @@ export class AuthService {
 
     return {
       sent: true,
-      message: 'If the account is pending verification, an email was queued',
+      message: 'If the account is pending verification, an email was sent',
+    };
+  }
+
+  async loginWithGoogle(input: GoogleAuthInput): Promise<AuthSessionResponse> {
+    if (!this.auth.googleClientIds || this.auth.googleClientIds.length === 0) {
+      throw new AppError(
+        'Google OAuth client ID is not configured',
+        500,
+        'INTERNAL_SERVER_ERROR',
+      );
+    }
+
+    let payload;
+    try {
+      const ticket = await this.googleClient.verifyIdToken({
+        idToken: input.idToken,
+        audience: this.auth.googleClientIds,
+      });
+      payload = ticket.getPayload();
+    } catch {
+      throw new AppError('Invalid Google ID token', 401, 'UNAUTHORIZED');
+    }
+
+    if (!payload || !payload.sub || !payload.email) {
+      throw new AppError(
+        'Google token is missing required profile claims',
+        401,
+        'UNAUTHORIZED',
+      );
+    }
+
+    if (payload.email_verified !== true) {
+      throw new AppError(
+        'Google email address is not verified',
+        403,
+        'FORBIDDEN',
+      );
+    }
+
+    const email = payload.email.trim().toLowerCase();
+    const googleId = payload.sub;
+    const now = new Date();
+
+    let user = await this.prisma.user.findUnique({
+      where: { googleId },
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        role: true,
+        status: true,
+      },
+    });
+
+    if (!user) {
+      const existingByEmail = await this.prisma.user.findUnique({
+        where: { email },
+        select: {
+          id: true,
+          email: true,
+          fullName: true,
+          role: true,
+          status: true,
+          googleId: true,
+          emailVerifiedAt: true,
+        },
+      });
+
+      if (existingByEmail) {
+        if (
+          existingByEmail.status !== 'ACTIVE' &&
+          existingByEmail.status !== 'PENDING_VERIFICATION'
+        ) {
+          this.assertActiveUser(existingByEmail.status);
+        }
+
+        // Safely link Google identity to existing verified/pending account.
+        user = await this.prisma.user.update({
+          where: { id: existingByEmail.id },
+          data: {
+            googleId,
+            status: 'ACTIVE',
+            emailVerifiedAt: existingByEmail.emailVerifiedAt ?? now,
+            fullName: existingByEmail.fullName || payload.name?.trim() || '',
+          },
+          select: {
+            id: true,
+            email: true,
+            fullName: true,
+            role: true,
+            status: true,
+          },
+        });
+      } else {
+        user = await this.prisma.user.create({
+          data: {
+            email,
+            googleId,
+            passwordHash: `google:${randomBytes(32).toString('hex')}`,
+            fullName: payload.name?.trim() || '',
+            role: 'USER',
+            status: 'ACTIVE',
+            emailVerifiedAt: now,
+          },
+          select: {
+            id: true,
+            email: true,
+            fullName: true,
+            role: true,
+            status: true,
+          },
+        });
+      }
+    }
+
+    this.assertActiveUser(user.status);
+
+    const tokens = await this.issueSessionTokens(user.id, user.role as UserRole);
+
+    return {
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.fullName || null,
+        role: user.role as UserRole,
+        status: user.status,
+      },
+      tokens,
     };
   }
 
