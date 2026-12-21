@@ -20,6 +20,7 @@ model User {
   status            String    @default("ACTIVE") // ACTIVE | SUSPENDED | BANNED
   storageUsedBytes  BigInt    @default(0) @map("storage_used_bytes")
   storageQuotaBytes BigInt    @default(16106127360) @map("storage_quota_bytes") // 15 GB
+  googleId        String?   @unique
   emailVerifiedAt   DateTime? @map("email_verified_at")
   lastLoginAt       DateTime? @map("last_login_at")
   bannedAt          DateTime? @map("banned_at")

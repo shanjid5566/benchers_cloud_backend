@@ -5,6 +5,7 @@ import { AppError } from '../../common/errors/app.error';
 import { AuthService } from './auth.service';
 import { CurrentUser } from './decorators/current-user.decorator';
 import {
+  googleAuthSchema,
   loginSchema,
   refreshTokenSchema,
   registerSchema,
@@ -14,7 +15,7 @@ import {
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { AccessTokenPayload } from './token.service';
 
-// Exposes authentication and email verification endpoints with Zod validation.
+// Exposes authentication, email verification, and Google OAuth endpoints.
 @ApiTags('Auth')
 @Controller('auth')
 export class AuthController {
@@ -39,14 +40,13 @@ export class AuthController {
   }
 
   @Post('verify-email')
-  @ApiOperation({ summary: 'Verify user email with a link token or OTP' })
+  @ApiOperation({ summary: 'Verify user email with a one-time token' })
   @ApiBody({
     schema: {
       type: 'object',
+      required: ['token'],
       properties: {
         token: { type: 'string', example: '<verification-token>' },
-        email: { type: 'string', example: 'user@example.com' },
-        otp: { type: 'string', example: '039271' },
       },
     },
   })
@@ -69,6 +69,22 @@ export class AuthController {
   async resendVerification(@Body() body: unknown) {
     const input = this.parseBody(resendVerificationSchema, body);
     return this.authService.resendVerification(input);
+  }
+
+  @Post('google')
+  @ApiOperation({ summary: 'Sign in or register using a Google ID token' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['idToken'],
+      properties: {
+        idToken: { type: 'string', example: '<google-id-token>' },
+      },
+    },
+  })
+  async googleLogin(@Body() body: unknown) {
+    const input = this.parseBody(googleAuthSchema, body);
+    return this.authService.loginWithGoogle(input);
   }
 
   @Post('login')
