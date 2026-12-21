@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { createHash, randomBytes, randomUUID } from 'crypto';
+import { createHash, randomBytes, randomInt, randomUUID } from 'crypto';
 import { PrismaService } from '../../db/prisma.service';
 import { AppError } from '../../common/errors/app.error';
 import { MailService } from '../mail/mail.service';
@@ -12,6 +12,16 @@ import {
   VerifyEmailInput,
 } from './dto/auth.schemas';
 import { TokenService, UserRole } from './token.service';
+
+const MAX_VERIFICATION_OTP_ATTEMPTS = 5;
+
+interface VerificationRecord {
+  id: string;
+  userId: string;
+  expiresAt: Date;
+  usedAt: Date | null;
+  failedAttempts: number;
+}
 
 export interface AuthTokens {
   accessToken: string;
@@ -101,21 +111,69 @@ export class AuthService {
   }
 
   async verifyEmail(input: VerifyEmailInput): Promise<{ verified: boolean }> {
-    const tokenHash = this.tokenService.hashToken(input.token.trim());
+    const now = new Date();
+    let record: VerificationRecord | null;
+    let isOtpVerification = false;
 
-    const record = await this.prisma.emailVerificationToken.findUnique({
-      where: { tokenHash },
-      select: {
-        id: true,
-        userId: true,
-        expiresAt: true,
-        usedAt: true,
-      },
-    });
+    if (input.token) {
+      const tokenHash = this.tokenService.hashToken(input.token.trim());
+      record = await this.prisma.emailVerificationToken.findUnique({
+        where: { tokenHash },
+        select: {
+          id: true,
+          userId: true,
+          expiresAt: true,
+          usedAt: true,
+          failedAttempts: true,
+        },
+      });
+    } else if (input.email && input.otp) {
+      isOtpVerification = true;
+      const email = input.email.trim().toLowerCase();
+      const otpHash = this.tokenService.hashVerificationOtp(email, input.otp);
+      record = await this.prisma.emailVerificationToken.findUnique({
+        where: { otpHash },
+        select: {
+          id: true,
+          userId: true,
+          expiresAt: true,
+          usedAt: true,
+          failedAttempts: true,
+        },
+      });
+
+      if (!record) {
+        const activeRecord = await this.prisma.emailVerificationToken.findFirst({
+          where: {
+            user: { email },
+            usedAt: null,
+            expiresAt: { gt: now },
+          },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true, failedAttempts: true },
+        });
+
+        if (
+          activeRecord &&
+          activeRecord.failedAttempts < MAX_VERIFICATION_OTP_ATTEMPTS
+        ) {
+          await this.prisma.emailVerificationToken.updateMany({
+            where: {
+              id: activeRecord.id,
+              usedAt: null,
+              failedAttempts: { lt: MAX_VERIFICATION_OTP_ATTEMPTS },
+            },
+            data: { failedAttempts: { increment: 1 } },
+          });
+        }
+      }
+    } else {
+      throw new AppError('Invalid verification request', 400, 'BAD_REQUEST');
+    }
 
     if (!record || record.usedAt) {
       throw new AppError(
-        'Invalid or already used verification token',
+        'Invalid or already used verification code',
         400,
         'BAD_REQUEST',
       );
@@ -129,7 +187,16 @@ export class AuthService {
       );
     }
 
-    const now = new Date();
+    if (
+      isOtpVerification &&
+      record.failedAttempts >= MAX_VERIFICATION_OTP_ATTEMPTS
+    ) {
+      throw new AppError(
+        'Too many incorrect OTP attempts; request a new verification email',
+        400,
+        'BAD_REQUEST',
+      );
+    }
 
     await this.prisma.$transaction([
       this.prisma.emailVerificationToken.update({
@@ -374,24 +441,29 @@ export class AuthService {
     tokenRecord: {
       userId: string;
       tokenHash: string;
+      otpHash: string;
       expiresAt: Date;
     };
     email: VerificationEmailPayload;
   } {
     const rawToken = randomBytes(32).toString('hex');
+    const otp = randomInt(0, 1_000_000).toString().padStart(6, '0');
     const tokenHash = this.tokenService.hashToken(rawToken);
+    const otpHash = this.tokenService.hashVerificationOtp(email, otp);
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
     return {
       tokenRecord: {
         userId,
         tokenHash,
+        otpHash,
         expiresAt,
       },
       email: {
         userId,
         to: email,
         token: rawToken,
+        otp,
         expiresAt,
       },
     };

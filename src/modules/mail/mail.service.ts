@@ -21,6 +21,7 @@ export interface VerificationEmailPayload {
   userId: string;
   to: string;
   token: string;
+  otp: string;
   expiresAt: Date;
 }
 
@@ -60,6 +61,7 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
         userId: payload.userId,
         recipient: payload.to,
         verificationTokenEncrypted: this.encryptToken(payload.token),
+        verificationOtpEncrypted: this.encryptToken(payload.otp),
         tokenExpiresAt: payload.expiresAt,
       },
     });
@@ -74,7 +76,7 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
     const text = [
       'Verify your Branchers Cloud account.',
       '',
-      `Token: ${payload.token}`,
+      `OTP: ${payload.otp}`,
       `Link: ${verifyUrl.toString()}`,
       `Expires at: ${payload.expiresAt.toISOString()}`,
     ].join('\n');
@@ -184,14 +186,31 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
         return;
       }
 
-      if (!job.verificationTokenEncrypted) {
-        throw new Error('Verification token is missing from the outbox job');
+      if (
+        !job.verificationTokenEncrypted ||
+        !job.verificationOtpEncrypted
+      ) {
+        this.logger.warn(
+          `Mail outbox job ${job.id} has incomplete verification data and will be discarded`,
+        );
+        await this.prisma.mailOutbox.update({
+          where: { id: job.id },
+          data: {
+            status: 'FAILED',
+            verificationTokenEncrypted: null,
+            verificationOtpEncrypted: null,
+            lockedAt: null,
+            lastError: 'VERIFICATION_DATA_INCOMPLETE',
+          },
+        });
+        return;
       }
 
       await this.sendVerificationEmail({
         userId: job.userId,
         to: job.recipient,
         token: this.decryptToken(job.verificationTokenEncrypted),
+        otp: this.decryptToken(job.verificationOtpEncrypted),
         expiresAt: job.tokenExpiresAt,
       });
 
@@ -202,6 +221,7 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
           sentAt: new Date(),
           lockedAt: null,
           verificationTokenEncrypted: null,
+          verificationOtpEncrypted: null,
           lastError: null,
         },
       });
@@ -225,6 +245,9 @@ export class MailService implements OnModuleInit, OnModuleDestroy {
           verificationTokenEncrypted: failedPermanently
             ? null
             : job.verificationTokenEncrypted,
+          verificationOtpEncrypted: failedPermanently
+            ? null
+            : job.verificationOtpEncrypted,
           lastError,
         },
       });

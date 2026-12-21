@@ -64,6 +64,12 @@ export class TokenService {
     return createHash('sha256').update(rawToken).digest('hex');
   }
 
+  hashVerificationOtp(email: string, otp: string): string {
+    return createHmac('sha256', this.auth.tokenEncryptionKey)
+      .update(`email-verification-otp:${email.trim().toLowerCase()}:${otp}`)
+      .digest('hex');
+  }
+
   signAccessToken(userId: string, role: UserRole): string {
     const payload: AccessTokenPayload = {
       sub: userId,

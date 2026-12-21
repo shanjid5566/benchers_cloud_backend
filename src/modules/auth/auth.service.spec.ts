@@ -26,6 +26,7 @@ describe('AuthService', () => {
     },
     emailVerificationToken: {
       findUnique: jest.fn<() => Promise<unknown>>(),
+      findFirst: jest.fn<() => Promise<unknown>>(),
       create: jest.fn<() => Promise<unknown>>(),
       update: jest.fn<() => Promise<unknown>>(),
       updateMany: jest.fn<() => Promise<unknown>>(),
@@ -81,6 +82,7 @@ describe('AuthService', () => {
     const emailPayload = mail.enqueueVerificationEmail.mock.calls[0][0];
     expect(emailPayload.to).toBe('dev@branchers.cloud');
     expect(emailPayload.token).toMatch(/^[a-f0-9]{64}$/);
+    expect(emailPayload.otp).toMatch(/^\d{6}$/);
     expect(emailPayload.expiresAt).toBeInstanceOf(Date);
     expect(prisma.refreshToken.create).not.toHaveBeenCalled();
   });
@@ -126,6 +128,7 @@ describe('AuthService', () => {
       userId: 'u-1',
       expiresAt: new Date(Date.now() + 60_000),
       usedAt: null,
+      failedAttempts: 0,
     });
     prisma.emailVerificationToken.update.mockResolvedValue({});
     prisma.user.update.mockResolvedValue({});
@@ -134,6 +137,71 @@ describe('AuthService', () => {
 
     expect(res).toEqual({ verified: true });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('verifies email with the six-digit OTP', async () => {
+    const prisma = createPrismaMock();
+    const mail = createMailMock();
+    const service = new AuthService(
+      prisma as unknown as PrismaService,
+      tokenService,
+      mail as unknown as MailService,
+    );
+    prisma.emailVerificationToken.findUnique.mockResolvedValue({
+      id: 'vt-otp',
+      userId: 'u-1',
+      expiresAt: new Date(Date.now() + 60_000),
+      usedAt: null,
+      failedAttempts: 0,
+    });
+    prisma.emailVerificationToken.update.mockResolvedValue({});
+    prisma.user.update.mockResolvedValue({});
+
+    const result = await service.verifyEmail({
+      email: 'dev@branchers.cloud',
+      otp: '039271',
+    });
+
+    expect(result).toEqual({ verified: true });
+    expect(prisma.emailVerificationToken.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          otpHash: tokenService.hashVerificationOtp(
+            'dev@branchers.cloud',
+            '039271',
+          ),
+        },
+      }),
+    );
+  });
+
+  it('counts incorrect OTP attempts for the active verification token', async () => {
+    const prisma = createPrismaMock();
+    const mail = createMailMock();
+    const service = new AuthService(
+      prisma as unknown as PrismaService,
+      tokenService,
+      mail as unknown as MailService,
+    );
+    prisma.emailVerificationToken.findUnique.mockResolvedValue(null);
+    prisma.emailVerificationToken.findFirst.mockResolvedValue({
+      id: 'vt-otp',
+      failedAttempts: 0,
+    });
+    prisma.emailVerificationToken.updateMany.mockResolvedValue({ count: 1 });
+
+    await expect(
+      service.verifyEmail({
+        email: 'dev@branchers.cloud',
+        otp: '123456',
+      }),
+    ).rejects.toThrow('Invalid or already used verification code');
+    expect(prisma.emailVerificationToken.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: 'vt-otp' }),
+        data: { failedAttempts: { increment: 1 } },
+      }),
+    );
   });
 
   it('revokes token family when a revoked refresh token is reused', async () => {

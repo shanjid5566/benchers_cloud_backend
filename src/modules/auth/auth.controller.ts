@@ -39,13 +39,14 @@ export class AuthController {
   }
 
   @Post('verify-email')
-  @ApiOperation({ summary: 'Verify user email with a one-time token' })
+  @ApiOperation({ summary: 'Verify user email with a link token or OTP' })
   @ApiBody({
     schema: {
       type: 'object',
-      required: ['token'],
       properties: {
         token: { type: 'string', example: '<verification-token>' },
+        email: { type: 'string', example: 'user@example.com' },
+        otp: { type: 'string', example: '039271' },
       },
     },
   })

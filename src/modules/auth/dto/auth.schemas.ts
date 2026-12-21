@@ -28,8 +28,15 @@ export const refreshTokenSchema = z.object({
 
 // Validation schema for email verification requests.
 export const verifyEmailSchema = z.object({
-  token: z.string().trim().min(1, "Verification token is required"),
-});
+  token: z.string().trim().min(1).optional(),
+  email: z.string().trim().email("Valid email is required").toLowerCase().optional(),
+  otp: z.string().trim().regex(/^\d{6}$/, "OTP must be 6 digits").optional(),
+}).refine(
+  ({ token, email, otp }) =>
+    (Boolean(token) && !email && !otp) ||
+    (!token && Boolean(email) && Boolean(otp)),
+  { message: "Provide either a verification token or both email and OTP" },
+);
 
 // Validation schema for resending a verification email.
 export const resendVerificationSchema = z.object({

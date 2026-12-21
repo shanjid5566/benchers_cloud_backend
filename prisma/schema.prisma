@@ -47,12 +47,14 @@ model User {
 }
 
 model EmailVerificationToken {
-  id        String    @id @default(cuid())
-  userId    String
-  tokenHash String    @unique
-  expiresAt DateTime
-  usedAt    DateTime?
-  createdAt DateTime  @default(now())
+  id             String    @id @default(cuid())
+  userId         String
+  tokenHash      String    @unique
+  otpHash        String?   @unique @map("otp_hash")
+  failedAttempts Int       @default(0) @map("failed_attempts")
+  expiresAt      DateTime
+  usedAt         DateTime?
+  createdAt      DateTime  @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -65,6 +67,7 @@ model MailOutbox {
   userId                     String    @map("user_id")
   recipient                  String
   verificationTokenEncrypted String?   @map("verification_token_encrypted")
+  verificationOtpEncrypted   String?   @map("verification_otp_encrypted")
   tokenExpiresAt             DateTime  @map("token_expires_at")
   status                     String    @default("PENDING")
   attempts                   Int       @default(0)
